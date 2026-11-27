@@ -1,0 +1,6 @@
+{
+  "name": "Listing Guard",
+  "description": "Rental & Sublet Scam Check with email OTP verification, Video KYC host unlock, and scam signal analyzer.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
