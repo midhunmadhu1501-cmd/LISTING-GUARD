@@ -1,10 +1,10 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import express, {type NextFunction, type Request, type Response} from 'express';
 import nodemailer from 'nodemailer';
-import {createServer as createViteServer} from 'vite';
 
 type UserRole = 'r' | 'h' | 'a';
 type KycStatus = 'none' | 'pending' | 'approved' | 'rejected';
@@ -104,7 +104,10 @@ function isAllowedAdminEmail(email: string): boolean {
   return true;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const IS_VERCEL = Boolean(process.env.VERCEL);
+const DATA_DIR = IS_VERCEL
+  ? path.join(os.tmpdir(), 'listing-guard-data')
+  : path.resolve(process.cwd(), '.data');
 const STORE_FILE = path.join(DATA_DIR, 'store.json');
 
 const otpStore = new Map<string, OtpRecord>();
@@ -303,9 +306,8 @@ async function sendOtpEmail(toEmail: string, code: string): Promise<{sent: boole
   return {sent: true};
 }
 
-async function startServer() {
-  const app = express();
-  app.use(express.json({limit: '8mb'}));
+export const app = express();
+app.use(express.json({limit: '8mb'}));
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -823,7 +825,9 @@ async function startServer() {
     res.status(201).json({ok: true, report});
   });
 
+async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
+    const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
       server: {middlewareMode: true},
       appType: 'spa',
@@ -847,7 +851,11 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Server failed to start:', err);
-  process.exit(1);
-});
+if (!IS_VERCEL) {
+  startServer().catch((err) => {
+    console.error('Server failed to start:', err);
+    process.exit(1);
+  });
+}
+
+export default app;
