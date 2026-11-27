@@ -225,6 +225,57 @@ function verifyToken(token: string): UserTokenPayload | null {
   }
 }
 
+function signOtpChallenge(email: string, salt: string, hash: string, expiresAt: number): string {
+  const data = Buffer.from(
+    JSON.stringify({email, salt, hash, expiresAt}),
+    'utf8',
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`otp:${data}`)
+    .digest('base64url');
+  return `${data}.${sig}`;
+}
+
+function verifyOtpChallenge(
+  otpToken: string,
+): {email: string; salt: string; hash: string; expiresAt: number} | null {
+  const parts = otpToken.split('.');
+  if (parts.length !== 2) return null;
+  const [data, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`otp:${data}`)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as {
+      email?: string;
+      salt?: string;
+      hash?: string;
+      expiresAt?: number;
+    };
+    if (
+      !parsed.email ||
+      !parsed.salt ||
+      !parsed.hash ||
+      typeof parsed.expiresAt !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      email: parsed.email,
+      salt: parsed.salt,
+      hash: parsed.hash,
+      expiresAt: parsed.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function maskPII(input: string): string {
   let out = input;
   out = out.replace(/\b\d{4}\s?\d{4}\s?\d{4}\b/g, '[ID masked]');
@@ -307,7 +358,14 @@ async function sendOtpEmail(toEmail: string, code: string): Promise<{sent: boole
 }
 
 export const app = express();
-app.use(express.json({limit: '8mb'}));
+const jsonParser = express.json({limit: '8mb'});
+app.use((req, res, next) => {
+  if (req.body !== undefined) {
+    next();
+    return;
+  }
+  jsonParser(req, res, next);
+});
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -335,14 +393,17 @@ app.use(express.json({limit: '8mb'}));
 
     const code = String(crypto.randomInt(100000, 1000000));
     const salt = crypto.randomBytes(16).toString('hex');
+    const hash = hashOtp(code, salt);
+    const expiresAt = now + 5 * 60_000;
     otpStore.set(email, {
       email,
       salt,
-      hash: hashOtp(code, salt),
-      expiresAt: now + 5 * 60_000,
+      hash,
+      expiresAt,
       attempts: 0,
       lastSentAt: now,
     });
+    const otpToken = signOtpChallenge(email, salt, hash, expiresAt);
     void role;
 
     try {
@@ -351,6 +412,7 @@ app.use(express.json({limit: '8mb'}));
         res.json({
           ok: true,
           delivery: 'email',
+          otpToken,
         });
         return;
       }
@@ -359,6 +421,7 @@ app.use(express.json({limit: '8mb'}));
         ok: true,
         delivery: 'demo',
         demoCode: code,
+        otpToken,
       });
     } catch (err) {
       console.error(
@@ -374,6 +437,7 @@ app.use(express.json({limit: '8mb'}));
   app.post('/api/auth/verify-otp', (req, res) => {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const code = typeof req.body?.code === 'string' ? req.body.code.replace(/\D/g, '') : '';
+    const otpToken = typeof req.body?.otpToken === 'string' ? req.body.otpToken : '';
     const role: 'r' | 'h' = req.body?.role === 'h' ? 'h' : 'r';
 
     if (!email || code.length !== 6) {
@@ -381,7 +445,22 @@ app.use(express.json({limit: '8mb'}));
       return;
     }
 
-    const rec = otpStore.get(email);
+    let rec = otpStore.get(email);
+    if (!rec && otpToken) {
+      const signed = verifyOtpChallenge(otpToken);
+      if (signed && signed.email === email) {
+        rec = {
+          email: signed.email,
+          salt: signed.salt,
+          hash: signed.hash,
+          expiresAt: signed.expiresAt,
+          attempts: 0,
+          lastSentAt: Date.now(),
+        };
+        otpStore.set(email, rec);
+      }
+    }
+
     if (!rec || Date.now() > rec.expiresAt) {
       otpStore.delete(email);
       res.status(400).json({error: 'Code expired. Request a new one.'});

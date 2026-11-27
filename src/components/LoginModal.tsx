@@ -27,6 +27,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     delivery: 'email' | 'demo';
     demoCode?: string;
   } | null>(null);
+  const [otpToken, setOtpToken] = useState('');
 
   const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
 
@@ -71,9 +72,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({email: cleanEmail, role}),
       });
-      const data = await res.json();
+      const text = await res.text();
+      let data: Record<string, any> = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        setError(`Server error (HTTP ${res.status}). Check API deployment.`);
+        return;
+      }
       if (!res.ok) {
-        setError(data.error || 'Could not send verification code.');
+        setError(data.error || `Could not send verification code (HTTP ${res.status}).`);
         return;
       }
 
@@ -81,6 +89,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         delivery: data.delivery,
         demoCode: data.demoCode,
       });
+      setOtpToken(typeof data.otpToken === 'string' ? data.otpToken : '');
       setDigits(['', '', '', '', '', '']);
       setStep('otp');
       setCooldown(30);
@@ -108,12 +117,20 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         body: JSON.stringify({
           email: email.trim().toLowerCase(),
           code,
+          otpToken,
           role,
         }),
       });
-      const data = await res.json();
+      const text = await res.text();
+      let data: Record<string, any> = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        setError(`Server error (HTTP ${res.status}). Check API deployment.`);
+        return;
+      }
       if (!res.ok) {
-        setError(data.error || 'Verification failed.');
+        setError(data.error || `Verification failed (HTTP ${res.status}).`);
         return;
       }
       onAuthenticated(data.token, data.user);
@@ -145,9 +162,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({email: cleanEmail, passcode}),
       });
-      const data = await res.json();
+      const text = await res.text();
+      let data: Record<string, any> = {};
+      try {
+        data = text ? JSON.parse(text) : {};
+      } catch {
+        setError(`Server error (HTTP ${res.status}). Check API deployment.`);
+        return;
+      }
       if (!res.ok) {
-        setError(data.error || 'Admin sign-in failed.');
+        setError(data.error || `Admin sign-in failed (HTTP ${res.status}).`);
         return;
       }
       onAuthenticated(data.token, data.user);
